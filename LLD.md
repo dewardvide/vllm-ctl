@@ -400,14 +400,25 @@ documented in the machine's existing `serve.py`: 40 layers, GQA 32/8,
 `head_dim` 128 → **160 KiB/token** and **~15.6 GiB** of bf16 weights. Both are
 asserted in `src/lib/vram/estimate.test.ts`.
 
-**Weight size is measured, not derived.** `model.safetensors.index.json` states
-`total_size`, and failing that the weight files are stat-ed. Deriving weight
-size from a parameter count instead means guessing the effective bytes-per-weight
-of whatever quantization the checkpoint uses — precisely what breaks on a format
-the app has not seen. `gpt-oss-20b` (MXFP4 MoE) is the case that exposed this:
-an unknown format fell back to 2 bytes/param, and the parameter count was itself
-derived by dividing by that same wrong figure, so two errors cancelled into a
-right-looking answer for the wrong reason.
+**Weight size is measured, not derived.** The figure is the real byte size of
+the weight files: the stat-ed shards on disk, or the summed blob sizes the hub
+reports. `model.safetensors.index.json`'s self-reported `total_size` is only a
+last-resort fallback, because it is sometimes flatly wrong —
+`inclusionAI/Ling-3.0-tiny` (a `BailingMoeV3` MoE) declares **3604 GiB** for a
+checkpoint whose shards sum to **14.7 GiB**, which made the fit badge reject an
+8B model as 245× too large. Deriving weight size from a parameter count instead
+means guessing the effective bytes-per-weight of whatever quantization the
+checkpoint uses — precisely what breaks on a format the app has not seen.
+`gpt-oss-20b` (MXFP4 MoE) is the case that exposed *that* failure: an unknown
+format fell back to 2 bytes/param, and the parameter count was itself derived by
+dividing by that same wrong figure, so two errors cancelled into a right-looking
+answer for the wrong reason.
+
+Both the on-disk reader (`measureWeights` in `lib/hf/cache.ts`) and the hub
+reader (`fetchConfig` in `lib/hf/search.ts`, handed the summed blob sizes by
+`getModelDetail`) follow this order — real bytes first, index `total_size` only
+when none are obtainable. A corrupt-index regression is pinned in
+`src/lib/hf/cache.test.ts` and `src/lib/hf/search.test.ts`.
 
 Parameter count is now a *display-only* figure, derived from measured bytes
 divided by the format's effective width. It stays approximate for checkpoints

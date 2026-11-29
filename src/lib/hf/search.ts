@@ -124,8 +124,11 @@ export async function getModelDetail(repoId: string): Promise<HubModelDetail> {
     .filter((f) => /\.(safetensors|bin|gguf)$/.test(f.path))
     .reduce((a, f) => a + (f.size ?? 0), 0);
 
-  const config = await fetchConfig(repoId).catch(() => null);
-  if (config && !config.weightBytes && weightBytes > 0) config.weightBytes = weightBytes;
+  // getModelDetail already has the real blob sizes; hand them to fetchConfig so
+  // the estimate uses them instead of the index's unreliable total_size.
+  const config = await fetchConfig(repoId, weightBytes > 0 ? weightBytes : null).catch(
+    () => null,
+  );
   const cached = new Set((await scanCache()).map((r) => r.repoId));
 
   return {
@@ -152,7 +155,10 @@ export async function getModelDetail(repoId: string): Promise<HubModelDetail> {
  * Fetches `config.json` and, when available, the safetensors index — the pair
  * that lets the VRAM estimator work on a model that isn't downloaded yet.
  */
-export async function fetchConfig(repoId: string): Promise<ModelArchInfo | null> {
+export async function fetchConfig(
+  repoId: string,
+  measuredWeightBytes?: number | null,
+): Promise<ModelArchInfo | null> {
   const res = await fetch(`https://huggingface.co/${repoId}/resolve/main/config.json`, {
     headers: headers(),
     cache: "no-store",
@@ -169,14 +175,25 @@ export async function fetchConfig(repoId: string): Promise<ModelArchInfo | null>
       const idx = (await idxRes.json()) as {
         metadata?: { total_parameters?: number; total_size?: number };
       };
-      // Measured weight bytes are what the VRAM estimate wants; the parameter
-      // count is only displayed, and deriving it must account for quantization.
-      if (idx.metadata?.total_size) arch.weightBytes = idx.metadata.total_size;
+      // The index's self-reported total_size is sometimes badly wrong
+      // (Ling-3.0-tiny declares 3604 GiB for a 14.7 GiB checkpoint), so the real
+      // summed blob size wins. Use what the caller measured; otherwise fetch it
+      // from the hub, and only fall back to the index's figure as a last resort.
+      const measured =
+        measuredWeightBytes && measuredWeightBytes > 0
+          ? measuredWeightBytes
+          : idx.metadata?.total_size
+            ? await fetchWeightBytes(repoId).catch(() => null)
+            : null;
+      arch.weightBytes = measured ?? idx.metadata?.total_size ?? null;
+
+      // The parameter count is only displayed; deriving it must account for
+      // quantization and should follow the trusted weight size.
       if (idx.metadata?.total_parameters) {
         arch.numParams = idx.metadata.total_parameters;
-      } else if (idx.metadata?.total_size) {
+      } else if (arch.weightBytes) {
         const bpw = effectiveBytesPerWeight(arch);
-        arch.numParams = bpw > 0 ? Math.round(idx.metadata.total_size / bpw) : null;
+        arch.numParams = bpw > 0 ? Math.round(arch.weightBytes / bpw) : null;
       }
     }
   } catch {
@@ -184,6 +201,24 @@ export async function fetchConfig(repoId: string): Promise<ModelArchInfo | null>
   }
 
   return arch;
+}
+
+/**
+ * Real weight size from the hub: the summed sizes of the repo's weight blobs.
+ * Preferred over the safetensors index's self-reported `total_size`, which can
+ * be wildly wrong. Returns null when the sizes aren't available.
+ */
+async function fetchWeightBytes(repoId: string): Promise<number | null> {
+  const res = await fetch(`${API}/models/${repoId}?blobs=true`, {
+    headers: headers(),
+    cache: "no-store",
+  });
+  if (!res.ok) return null;
+  const m = (await res.json()) as { siblings?: Array<{ rfilename: string; size?: number }> };
+  const bytes = (m.siblings ?? [])
+    .filter((s) => /\.(safetensors|bin|gguf)$/.test(s.rfilename))
+    .reduce((a, s) => a + (s.size ?? 0), 0);
+  return bytes > 0 ? bytes : null;
 }
 
 async function safeText(res: Response): Promise<string> {
