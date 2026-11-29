@@ -373,28 +373,36 @@ export async function readCachedConfig(repoId: string): Promise<ModelArchInfo | 
  * checkpoint's quantization, which is exactly the thing that goes wrong on a
  * format the app has not seen before.
  */
-async function measureWeights(snapshotPath: string): Promise<number | null> {
+export async function measureWeights(snapshotPath: string): Promise<number | null> {
+  // The bytes that will actually be loaded are the weight files themselves. The
+  // safetensors index's metadata.total_size is only a self-reported hint and is
+  // sometimes badly wrong (inclusionAI/Ling-3.0-tiny declares 3604 GiB for a
+  // 14.7 GiB checkpoint), so trust the real files and keep the index as a last
+  // resort for when they can't be read.
+  try {
+    const files = await fsp.readdir(snapshotPath);
+    const weights = files.filter((f) => /\.(safetensors|bin|gguf)$/.test(f));
+    if (weights.length > 0) {
+      let bytes = 0;
+      for (const f of weights) {
+        bytes += (await fsp.stat(path.join(snapshotPath, f))).size; // follows the blob symlink
+      }
+      if (bytes > 0) return bytes;
+    }
+  } catch {
+    /* unreadable snapshot dir — fall back to the index below */
+  }
+
   try {
     const idx = JSON.parse(
       await fsp.readFile(path.join(snapshotPath, "model.safetensors.index.json"), "utf8"),
     ) as { metadata?: { total_size?: number } };
     if (idx.metadata?.total_size) return idx.metadata.total_size;
   } catch {
-    /* single-shard model, or a format with no index */
+    /* no index either */
   }
 
-  try {
-    const files = await fsp.readdir(snapshotPath);
-    const weights = files.filter((f) => /\.(safetensors|bin|gguf)$/.test(f));
-    if (weights.length === 0) return null;
-    let bytes = 0;
-    for (const f of weights) {
-      bytes += (await fsp.stat(path.join(snapshotPath, f))).size;
-    }
-    return bytes > 0 ? bytes : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 /**
@@ -405,7 +413,7 @@ async function measureWeights(snapshotPath: string): Promise<number | null> {
  * checkpoint under-reports gpt-oss-20b as 6.9B parameters. This figure is only
  * displayed — the VRAM estimate uses the measured bytes directly.
  */
-async function countParams(
+export async function countParams(
   snapshotPath: string,
   arch: ModelArchInfo,
   weightBytes: number | null,
