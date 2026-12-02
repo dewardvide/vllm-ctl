@@ -30,6 +30,7 @@ export function deploymentLogHint(backend: BackendId, text: string): PhaseHint |
   if (backend === "vllm") return classifyLogLine(text);
   if (/out of memory|failed to allocate|cudaMalloc.*failed/i.test(text)) return { fatal: "Out of memory. Reduce context, GPU layers or batch sizes, or stop another deployment." };
   if (/unknown model architecture|unsupported model/i.test(text)) return { fatal: "Unsupported model. Upgrade llama.cpp to a compatible build." };
+  if (/no GGUF files found in repository/i.test(text)) return { fatal: "That repository has no GGUF files. llama.cpp needs a GGUF build of the model — look for a -GGUF repo." };
   if (/failed to open|no such file|not found.*gguf/i.test(text)) return { fatal: "Model or projector file not found. Check the GGUF paths." };
   if (/error.*download|download.*failed|HTTP.*(?:401|403|404)/i.test(text)) return { fatal: "Model download failed. Check repository, filename, quantization and Hugging Face credentials." };
   if (/error:|failed to load model/i.test(text)) return { fatal: text };

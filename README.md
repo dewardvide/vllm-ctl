@@ -286,6 +286,33 @@ cd "$CU/lib" && for f in *.so.*; do ln -sf "$f" "${f%%.so.*}.so"; done
 After changing any of this, clear the JIT cache so nothing stale is reused:
 `rm -rf ~/.cache/flashinfer`.
 
+**Kernel builds fail in Docker: "Failed to find C compiler" or "cannot execute 'cc1plus'"**
+vLLM compiles at engine start — Triton and torch.compile need a C compiler, and
+FlashInfer's nvcc JIT needs `g++`. The image installs `g++` and `libc6-dev`;
+if you build your own, keep them. Then `rm -rf ~/.cache/flashinfer` so a failed
+partial build isn't reused.
+
+**Start refused before launch ("preflight")**
+The app checked the model against what's on disk and the installed vLLM:
+
+| Warning | Meaning | Fix |
+|---|---|---|
+| only partly downloaded: no `config.json` | usually a gated repo your account can't access yet | request access on the model's Hugging Face page |
+| declares no model architecture | not a language model vLLM can serve (e.g. a time-series model) | — |
+| installed vLLM does not support `<Arch>` | the architecture is newer than your vLLM | upgrade vLLM (a fresh venv, pointed to in Settings), or try `--trust-remote-code` |
+| `--chat-template "x"` is neither a file nor template text | the flag takes a path or Jinja text, not a name | leave it empty to use the model's own template |
+
+"start anyway" overrides any of these.
+
+**"This model needs custom code to load"**
+The repo's config or model class lives in the repo itself. Turn on
+`--trust-remote-code`. It can also be needed when the built-in config class is
+stricter than the repo's file (e.g. rejects an int where it expects a float).
+
+**"Hugging Face refused access: this repo is gated"**
+Your token works, but your account hasn't been granted this model. Accept the
+licence on its page. (A missing token says "needs a token" instead.)
+
 **"Out of GPU memory"**
 Lower `--max-model-len` first — KV cache usually dominates. Then try
 `--kv-cache-dtype fp8_e4m3` (roughly doubles the context that fits), a quantized
@@ -304,7 +331,9 @@ and skips busy ports; widen the range in Settings if you've filled it.
 **A deployment shows "crashed"**
 Open it, or read `~/.vllm-admin/logs/run-<id>.log`. Common causes are already
 translated into plain messages: OOM, gated repo, missing model, unsupported
-quantization, port conflict.
+architecture or quantization, custom code, bad chat template or tool parser,
+missing compiler, port conflict. Anything else shows the log's last exception
+line.
 
 **A benchmark fails immediately**
 Synthetic prompts have to be tokenized before they're sent, and GuideLLM

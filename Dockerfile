@@ -27,11 +27,14 @@ ENV NODE_ENV=production \
     PORT=3333 \
     VLLM_ADMIN_DATA_DIR=/data \
     HOME=/home/dewardvide \
-    PATH=/home/dewardvide/.local/bin:/home/dewardvide/granite-inference/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    PATH=/home/dewardvide/.local/bin:/home/dewardvide/vllm-serve/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # ca-certificates for HF/network calls; libstdc++ for the copied node binary and
-# for llama.cpp / vLLM wheels.
+# for llama.cpp / vLLM wheels. g++ + libc6-dev because vLLM compiles at engine
+# start: Triton and torch.compile's Inductor build C launchers ("Failed to find
+# C compiler" without gcc), and FlashInfer JIT-builds CUDA kernels whose host
+# code nvcc hands to g++ ("cannot execute 'cc1plus'" without it).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
+ && apt-get install -y --no-install-recommends ca-certificates libstdc++6 g++ libc6-dev \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /home/dewardvide /data \
  && chown 1000:1000 /home/dewardvide /data
