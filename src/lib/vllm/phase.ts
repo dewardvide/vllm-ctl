@@ -54,16 +54,52 @@ const FATAL: Array<{ re: RegExp; message: string }> = [
       "Set --enforce-eager to skip compilation, or install a CUDA toolkit matching your driver.",
   },
   {
+    re: /Failed to find C compiler|cannot execute .cc1plus./i,
+    message:
+      "No C/C++ compiler is available, and vLLM needs one to build kernels at start-up. " +
+      "Install g++ where the app runs (in Docker, inside the image).",
+  },
+  {
     re: /address already in use|Address already in use/i,
     message: "Port is already in use by another process.",
   },
   {
-    re: /Cannot find model module|does not appear to have a file named config\.json|is not a local folder and is not a valid model identifier/i,
+    re: /does not appear to have a file named config\.json|is not a local folder and is not a valid model identifier/i,
     message: "Model not found. Check the repo id, or download it first.",
   },
   {
-    re: /401 Client Error|Access to model .* is restricted|You are trying to access a gated repo/i,
-    message: "Access denied by Hugging Face. This repo is gated — add a token in Settings.",
+    re: /Model architectures \[.*\] are not supported|Cannot find model module/i,
+    message:
+      "The installed vLLM does not support this model's architecture. A newer vLLM may, " +
+      "or the model may need --trust-remote-code.",
+  },
+  {
+    // Not a bare `trust_remote_code=True`: vLLM's engine-config line prints
+    // that on every launch that already has the flag on.
+    re: /contains custom code which must be executed/i,
+    message:
+      "This model needs custom code to load. Turn on --trust-remote-code — or, if its " +
+      "architecture is newer than the installed vLLM, upgrade vLLM.",
+  },
+  {
+    re: /chat template string .* appears path-like, but doesn't exist/i,
+    message:
+      "--chat-template must be a file path or the template text itself. Leave it empty to use the model's own template.",
+  },
+  {
+    re: /invalid tool call parser/i,
+    message: "The installed vLLM has no tool-call parser by that name. Check --tool-call-parser.",
+  },
+  {
+    // A token was sent, but the account has not been granted access.
+    re: /GatedRepoError|not in the authorized list|Access to model .* is restricted/i,
+    message:
+      "Hugging Face refused access: this repo is gated and your account has not been granted access. " +
+      "Request access on the model's page, then try again.",
+  },
+  {
+    re: /401 Client Error|You are trying to access a gated repo/i,
+    message: "Hugging Face needs a token for this repo. Add one in Settings.",
   },
   {
     re: /ValueError: Unsupported quantization|Quantization method .* is not supported/i,
@@ -85,4 +121,28 @@ export function classifyLogLine(text: string): PhaseHint | null {
     if (r.re.test(text)) return { phase: r.phase, status: r.status };
   }
   return null;
+}
+
+/**
+ * The most telling error line in a log tail, for crashes no FATAL rule names.
+ *
+ * Python ends a failed launch with the exception line (`ValueError: …`), and
+ * llama.cpp marks errors with ` E `. Pointing at that line turns "exited with
+ * code 1" into something the user can act on without opening the log.
+ */
+export function lastErrorLine(lines: string[]): string | null {
+  const exception = /^(?:\([A-Za-z]+ pid=\d+\)\s+)?(?:[\w.]+\.)?([A-Z]\w*(?:Error|Exception)): (.+)$/;
+  const llama = /^\s*[\d.]+ E\s+(.+)$/;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const text = lines[i].trim();
+    const py = exception.exec(text);
+    if (py) return clip(`${py[1]}: ${py[2]}`);
+    const ll = llama.exec(lines[i]);
+    if (ll) return clip(ll[1].trim());
+  }
+  return null;
+}
+
+function clip(s: string, max = 300): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }

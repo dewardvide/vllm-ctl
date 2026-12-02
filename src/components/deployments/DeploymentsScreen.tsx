@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { api } from "@/lib/client/api";
+import { api, ApiError } from "@/lib/client/api";
 import { useDeployments } from "@/lib/client/deployments-store";
 import { dateTime, sinceStr } from "@/lib/format";
 import type { DeploymentProfile } from "@/lib/types";
-import { Button, Empty, Panel, Problem, StatusDot } from "@/components/ui/primitives";
+import { Button, Empty, Note, Panel, Problem, StatusDot } from "@/components/ui/primitives";
 
 import { DeploymentCard } from "@/components/dashboard/DeploymentCard";
 
@@ -17,6 +17,8 @@ export function DeploymentsScreen() {
   const [profiles, setProfiles] = useState<DeploymentProfile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  /** A start the server flagged (preflight or VRAM) that the user may override. */
+  const [conflict, setConflict] = useState<{ profile: DeploymentProfile; message: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -43,14 +45,16 @@ export function DeploymentsScreen() {
     }
   };
 
-  const start = async (profile: DeploymentProfile) => {
+  const start = async (profile: DeploymentProfile, force = false) => {
     setBusy(-profile.id);
     setError(null);
+    setConflict(null);
     try {
-      await api.post("/api/deployments/start", { deploymentId: profile.id });
+      await api.post("/api/deployments/start", { deploymentId: profile.id, force });
       refresh();
     } catch (e) {
-      setError((e as Error).message);
+      if (e instanceof ApiError && e.status === 409) setConflict({ profile, message: e.message });
+      else setError((e as Error).message);
     } finally {
       setBusy(null);
     }
@@ -68,6 +72,19 @@ export function DeploymentsScreen() {
   return (
     <div className="flex flex-col">
       {error && <Problem>{error}</Problem>}
+      {conflict && (
+        <div className="p-3 flex flex-col gap-2">
+          <Note>
+            {conflict.profile.name}: {conflict.message}
+          </Note>
+          <span className="flex gap-1">
+            <Button tone="danger" onClick={() => start(conflict.profile, true)} disabled={busy !== null}>
+              start anyway
+            </Button>
+            <Button onClick={() => setConflict(null)}>go back</Button>
+          </span>
+        </div>
+      )}
 
       <Panel
         label={`running · ${live.length}`}

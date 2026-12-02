@@ -27,7 +27,7 @@ services:
       PORT: "3333"
       VLLM_ADMIN_DATA_DIR: /data
       HOME: /home/dewardvide
-      PATH: /home/dewardvide/.local/bin:/home/dewardvide/granite-inference/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      PATH: /home/dewardvide/.local/bin:/home/dewardvide/vllm-serve/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       HF_TOKEN: ${HF_TOKEN:-}
     # GPU via the CDI spec: device nodes + driver libs + nvidia-smi, per-driver.
     devices:

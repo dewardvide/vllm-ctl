@@ -6,6 +6,7 @@ import { supervisor } from "@/lib/vllm/supervisor";
 import { readCachedConfig } from "@/lib/hf/cache";
 import { fetchConfig } from "@/lib/hf/search";
 import { estimateVram } from "@/lib/vram/estimate";
+import { gatherPreflightFacts, preflightIssues } from "@/lib/vllm/preflight";
 import type { FlagValue } from "@/lib/vllm/argv";
 
 export const runtime = "nodejs";
@@ -59,6 +60,13 @@ export async function POST(req: Request) {
     if (!["vllm", "llamacpp"].includes(backend)) return fail("Unknown backend.");
     if (port != null && (!Number.isInteger(port) || port < 1024 || port > 65535)) return fail("Invalid port.");
     if (backend === "vllm" && !body.force) {
+      const issues = preflightIssues(model, flags, await gatherPreflightFacts(model));
+      if (issues.length > 0) {
+        return Response.json(
+          { error: issues.join(" "), preflight: issues, overridable: true },
+          { status: 409 },
+        );
+      }
       const check = await checkVram(model, flags);
       if (check && !check.fits) {
         return Response.json(

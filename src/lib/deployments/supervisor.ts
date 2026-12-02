@@ -1,5 +1,6 @@
 import "server-only";
 import { deploymentEnvironment, deploymentLogHint, deploymentHealth } from "@/lib/backends/adapters";
+import { lastErrorLine } from "@/lib/vllm/phase";
 import { prepareLaunch } from "@/lib/backends/runtime";
 
 import fs from "node:fs";
@@ -269,8 +270,12 @@ export class Supervisor {
     const hint = deploymentLogHint(sup.backend, text);
     if (!hint) return;
     if (hint.fatal) {
-      sup.error = hint.fatal;
-      this.publish();
+      // Keep the first: the root cause prints first, and what follows is
+      // usually its fallout ("failed to load model", "engine init failed").
+      if (!sup.error) {
+        sup.error = hint.fatal;
+        this.publish();
+      }
       return;
     }
     let changed = false;
@@ -322,7 +327,7 @@ export class Supervisor {
       sup.error =
         signal != null
           ? `Process was killed by ${signal}.`
-          : `Process exited with code ${code}. See the log for details.`;
+          : exitMessage(code, sup.logs.tail(200).map((l) => l.text));
     }
 
     getDb()
@@ -557,4 +562,12 @@ export function supervisor(): Supervisor {
     globalThis.__vllmAdminSupervisor = new Supervisor();
   }
   return globalThis.__vllmAdminSupervisor;
+}
+
+/** Exit text for a crash: the log's own last error line when it has one. */
+export function exitMessage(code: number | null, tail: string[]): string {
+  const line = lastErrorLine(tail);
+  return line
+    ? `Process exited with code ${code}: ${line}`
+    : `Process exited with code ${code}. See the log for details.`;
 }

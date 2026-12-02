@@ -101,7 +101,8 @@ tested alone.
 | `lib/backends/llamacpp.ts` | Pure llama.cpp argv builder, option allow-list and LFM3 preset. |
 | `lib/backends/llama-metrics.ts` | Maps llama.cpp's Prometheus counters onto `EngineMetrics`. |
 | `lib/vllm/log-ring.ts` | Bounded per-process log storage and line splitting. |
-| `lib/vllm/phase.ts` | Turns vLLM log lines into phase labels and fatal-error messages. |
+| `lib/vllm/phase.ts` | Turns vLLM log lines into phase labels and fatal-error messages; `lastErrorLine()` names the exception when no rule matches. |
+| `lib/vllm/preflight.ts` | Checks a vLLM launch against the cached `config.json` and the installed engine's model registry before spawning. |
 | `lib/vllm/prometheus.ts` | Prometheus text parsing, histogram quantiles, counter rates. |
 | `lib/vllm/metrics.ts` | Scrapes every healthy deployment every 2 s (both backends) and turns the text into displayable metrics. |
 | `lib/hf/cache.ts` | Native scan/delete of the Hugging Face cache; `config.json` parsing. |
@@ -304,7 +305,32 @@ that fails loudest.
 **Fatal-error translation.** Known failure signatures are turned into an
 actionable sentence rather than a Python traceback — CUDA OOM becomes "Out of
 GPU memory. Lower `--gpu-memory-utilization` or `--max-model-len`, or stop
-another deployment."
+another deployment." Rules cover OOM, a context that doesn't fit, missing
+`ninja`/`nvcc`/C++ compiler, port conflicts, missing models, an architecture
+the installed vLLM lacks, a repo that needs `--trust-remote-code`, a
+`--chat-template` that is neither a file nor template text, an unknown
+tool-call parser, and Hugging Face refusals — told apart as "no token" (401)
+versus "account not granted access" (gated 403).
+
+The **first** fatal line wins. The root cause prints first; what follows
+("failed to load model", "Engine core initialization failed") is fallout that
+used to overwrite it. A rule must match only failure text: vLLM's engine-config
+line prints `trust_remote_code=True` on every launch that has the flag on, so
+that rule matches the "contains custom code" sentence instead.
+
+When no rule matches, the exit message carries the log's last exception line
+(`ValueError: …`, or a llama.cpp ` E ` line) instead of "exited with code 1".
+
+**Preflight.** Before the VRAM guard, the start route runs
+`preflightIssues()` for vLLM launches and answers 409 `{ overridable, preflight }`
+— the same "start anyway" path. It warns when a cached repo has no
+`config.json` (a partial download, typically a gated repo), when the config
+declares no architecture (not a servable LLM), when no declared architecture is
+in the installed vLLM's registry (read from `registry.py` beside the configured
+`vllmBinDir`, cached on its mtime — importing vLLM would take seconds and touch
+CUDA), and when `--chat-template` is a bare word that is not a file. A model
+not yet downloaded passes: vLLM will fetch it. Saved profiles started from the
+deployments list get the same override button as the form.
 
 **Process groups.** Children are spawned `detached: true` and signalled with
 `process.kill(-pid, …)`. vLLM forks engine-core workers; signalling only the
@@ -830,6 +856,7 @@ deliberately not isolated:
 | `/home/dewardvide` mounted read-write at the same path | the vLLM venv, llama.cpp, `guidellm`, `hf`, the HF cache and token are used in place |
 | GPU through the CDI spec (`nvidia.com/gpu=all`) | injects device nodes, driver libraries and `nvidia-smi` |
 | runtime base `ubuntu:26.04` | host binaries need the host's glibc; a bookworm runtime rejects them |
+| `g++` + `libc6-dev` in the runtime | vLLM compiles at engine start: Triton and Inductor build C launchers, FlashInfer's nvcc JIT hands host code to `g++`. Without them every vLLM launch dies in engine init |
 | build on `node:22-bookworm-slim`, `output: "standalone"` | the build output runs forward onto the newer glibc; only the Node binary is copied |
 | user `1000:1000` | owns the mounted home, so downloads are writable |
 | app state in the `vllm-admin-data` volume at `/data` | via `VLLM_ADMIN_DATA_DIR` |
