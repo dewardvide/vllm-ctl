@@ -25,6 +25,12 @@ export async function POST(req: Request) {
       if (live.status !== "healthy") {
         return fail(`${live.name} is not ready yet (${live.status}).`, 409);
       }
+      if (live.task === "decision") {
+        return fail(
+          `${live.name} is a decision model. GuideLLM measures text generation, and a decision model generates no text: it answers through /v1/systemone with probabilities. Use the decide panel on its deployment page to measure latency.`,
+          409,
+        );
+      }
       // The run's own bind address, resolved to something dialable: a wildcard
       // bind is not a destination, so `http://0.0.0.0:8000` would never connect.
       config.target = baseUrl(live.host, live.port);

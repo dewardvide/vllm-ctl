@@ -5,6 +5,7 @@ import { readCachedConfig } from "@/lib/hf/cache";
 import { fetchConfig } from "@/lib/hf/search";
 import { estimateVram } from "@/lib/vram/estimate";
 import type { ModelArchInfo } from "@/lib/types";
+import { defaultMaxModelLen } from "@/lib/vllm/decision";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +37,7 @@ export async function POST(req: Request) {
     const gpu = sampler().latest()?.gpus[0];
     const estimate = estimateVram({
       arch,
-      maxModelLen: body.maxModelLen ?? arch.maxPositionEmbeddings ?? 8192,
+      maxModelLen: body.maxModelLen ?? defaultMaxModelLen(arch),
       gpuMemoryUtilization: body.gpuMemoryUtilization ?? 0.9,
       kvCacheDtype: body.kvCacheDtype ?? "auto",
       dtype: body.dtype ?? "auto",

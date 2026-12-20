@@ -4,6 +4,8 @@ import path from "node:path";
 import { findCachedRepo } from "@/lib/hf/cache";
 import { getSettings } from "@/lib/settings";
 import type { FlagValue } from "@/lib/vllm/argv";
+import { decisionPreflightIssues, isDecisionArchitecture } from "@/lib/vllm/decision";
+import { gpuComputeCapability } from "@/lib/telemetry/nvidia";
 
 /**
  * Checks a vLLM launch against what is on disk before spawning anything.
@@ -19,9 +21,11 @@ export interface PreflightFacts {
   /** The model is a local path or a repo with at least one cached revision. */
   cached: boolean;
   /** Parsed config.json of the newest cached revision; null when missing. */
-  config: { architectures?: unknown; auto_map?: unknown } | null;
+  config: { architectures?: unknown; auto_map?: unknown; quantization_config?: unknown } | null;
   /** Architectures the installed vLLM registers natively; null when unknown. */
   supportedArchitectures: Set<string> | null;
+  /** Compute capability of GPU 0 (8.6 for an RTX 3090); null or absent when unknown. */
+  computeCapability?: number | null;
 }
 
 export function preflightIssues(
@@ -45,6 +49,16 @@ export function preflightIssues(
       : [];
     if (archs.length === 0) {
       issues.push(`${model} declares no model architecture, so it is not a model vLLM can serve.`);
+    } else if (isDecisionArchitecture(archs)) {
+      // Decision models get their own architecture check below: the generic
+      // advice here (--trust-remote-code) would send the user the wrong way.
+      issues.push(
+        ...decisionPreflightIssues(flags, {
+          config: facts.config,
+          supportedArchitectures: facts.supportedArchitectures,
+          computeCapability: facts.computeCapability ?? null,
+        }),
+      );
     } else if (facts.supportedArchitectures) {
       const unknown = archs.filter((a) => !facts.supportedArchitectures!.has(a));
       if (unknown.length === archs.length) {
@@ -81,6 +95,7 @@ export async function gatherPreflightFacts(model: string): Promise<PreflightFact
     cached: false,
     config: null,
     supportedArchitectures: supportedArchitectures(getSettings().vllmBinDir),
+    computeCapability: await gpuComputeCapability(),
   };
 
   let snapshot: string | null = null;

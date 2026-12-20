@@ -230,3 +230,27 @@ describe("estimateParamCount", () => {
     ).toBeNull();
   });
 });
+
+describe("decision models", () => {
+  it("fits Nemotron 3.5 Decision BF16 at the preset's 16,385 tokens on a 24 GiB card, with a note", async () => {
+    const { parseModelConfig } = await import("@/lib/hf/cache");
+    const raw = (await import("@/lib/vllm/__fixtures__/nemotron-3.5-decision-8b-bf16.config.json")).default;
+    const arch = parseModelConfig(raw as Parameters<typeof parseModelConfig>[0]);
+    const e = estimateVram({
+      arch,
+      maxModelLen: 16385,
+      gpuMemoryUtilization: 0.9,
+      kvCacheDtype: "auto",
+      dtype: "bfloat16",
+      tensorParallelSize: 1,
+      totalVramMiB: 24576,
+      usedVramMiB: 0,
+      safetyMargin: 0.05,
+    });
+    expect(e.known).toBe(true);
+    expect(e.fits).toBe(true);
+    // 2 × 34 layers × 8 KV heads × 128 × 2 bytes per token.
+    expect(e.kvPerTokenKiB).toBeCloseTo(136, 0);
+    expect(e.notes.join(" ")).toMatch(/Decision model/);
+  });
+});

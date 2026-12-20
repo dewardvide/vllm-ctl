@@ -118,3 +118,35 @@ export async function nvidiaSmiAvailable(): Promise<boolean> {
     return false;
   }
 }
+
+/** `compute_cap` as nvidia-smi prints it ("8.6"); null for anything else. */
+export function parseComputeCap(stdout: string): number | null {
+  const first = stdout.split("\n").map((l) => l.trim()).find(Boolean);
+  if (!first || !/^\d+\.\d+$/.test(first)) return null;
+  return Number.parseFloat(first);
+}
+
+let computeCapCache: { value: number | null } | null = null;
+
+/**
+ * Compute capability of GPU 0, which decides whether FP4 checkpoints run
+ * natively (Blackwell is 10.0 and up). It cannot change while the app runs, so
+ * one query is cached for the life of the process. Older drivers that lack the
+ * field, or a missing nvidia-smi, give null and the check is skipped.
+ */
+export async function gpuComputeCapability(): Promise<number | null> {
+  if (computeCapCache) return computeCapCache.value;
+  let value: number | null = null;
+  try {
+    const { stdout } = await exec(
+      "nvidia-smi",
+      ["--query-gpu=compute_cap", "--format=csv,noheader", "--id=0"],
+      { timeout: 5000 },
+    );
+    value = parseComputeCap(stdout);
+  } catch {
+    value = null;
+  }
+  computeCapCache = { value };
+  return value;
+}

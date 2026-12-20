@@ -98,6 +98,11 @@ export interface LiveDeployment {
   name: string;
   model: string;
   servedName: string | null;
+  /**
+   * "decision" for models that score options through `/v1/systemone` instead
+   * of generating text (see `lib/vllm/decision.ts`); "generate" otherwise.
+   */
+  task: import("@/lib/vllm/decision").ModelTask;
   /** The address this run is bound to, as passed to `vllm serve --host`. */
   host: string;
   port: number;

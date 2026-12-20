@@ -17,6 +17,7 @@ import type { DeploymentStatus, LiveDeployment } from "@/lib/types";
 
 import { LogRing, LineSplitter, type LogLine } from "@/lib/vllm/log-ring";
 import { type LaunchSpec } from "@/lib/vllm/argv";
+import type { ModelTask } from "@/lib/vllm/decision";
 
 /**
  * Supervises `vllm serve` child processes.
@@ -43,6 +44,7 @@ interface Supervised {
   name: string;
   model: string;
   servedName: string | null;
+  task: ModelTask;
   /**
    * The address this run was launched on. Held per run rather than read from
    * settings on demand, so a bind address changed mid-flight cannot rewrite the
@@ -123,6 +125,7 @@ export class Supervisor {
       name: spec.name,
       model: spec.model,
       servedName: spec.servedName ?? (backend === "llamacpp" ? spec.model : null),
+      task: spec.task ?? "generate",
       host,
       port,
       proc,
@@ -212,6 +215,7 @@ export class Supervisor {
       name: sup.name,
       model: sup.model,
       servedName: sup.servedName,
+      task: sup.task,
       port: sup.port,
       flags: {},
       // Reuse the exact argv from the original launch so a restart is faithful
@@ -389,6 +393,7 @@ export class Supervisor {
         name: d.name,
         model: d.model,
         servedName: d.servedName,
+        task: d.task,
         host: d.host,
         port: d.port,
         pid: d.proc.pid ?? null,

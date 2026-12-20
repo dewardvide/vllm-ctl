@@ -19,6 +19,7 @@ import type {
 import { buildServeArgv, formatCommand, parseServeCommand, type FlagValue } from "@/lib/vllm/argv";
 import { coerceFlagValue, essentialRank } from "@/lib/vllm/parse-help";
 import { Button, Note, Panel, Problem, Readout } from "@/components/ui/primitives";
+import { DECISION_PRESET_INPUT_TOKENS, decisionPresetFlags, isDecisionArchitecture } from "@/lib/vllm/decision";
 
 import { FlagField } from "./FlagField";
 
@@ -64,6 +65,8 @@ export function DeploymentForm() {
   const [onlySet, setOnlySet] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [estimate, setEstimate] = useState<VramEstimate | null>(null);
+  /** The chosen model scores options through /v1/systemone instead of chatting. */
+  const [isDecision, setIsDecision] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -168,6 +171,7 @@ export function DeploymentForm() {
     const t = setTimeout(async () => {
       if (backend === "llamacpp" || !model.trim()) {
         setEstimate(null);
+        setIsDecision(false);
         return;
       }
       try {
@@ -179,7 +183,7 @@ export function DeploymentForm() {
         const str = (k: string, d: string) =>
           typeof typedFlags[k] === "string" && typedFlags[k] ? String(typedFlags[k]) : d;
 
-        const r = await api.post<{ estimate: VramEstimate }>("/api/vram", {
+        const r = await api.post<{ estimate: VramEstimate; arch?: { architectures?: string[] } }>("/api/vram", {
           model: model.trim(),
           maxModelLen: typedFlags["max-model-len"] ? num("max-model-len", 8192) : undefined,
           gpuMemoryUtilization: num("gpu-memory-utilization", 0.9),
@@ -188,8 +192,10 @@ export function DeploymentForm() {
           tensorParallelSize: num("tensor-parallel-size", 1),
         });
         setEstimate(r.estimate);
+        setIsDecision(isDecisionArchitecture(r.arch?.architectures));
       } catch {
         setEstimate(null);
+        setIsDecision(false);
       }
     }, 400);
     return () => clearTimeout(t);
@@ -352,6 +358,29 @@ export function DeploymentForm() {
           <label>Backend <select value={backend} onChange={e => { setBackend(e.target.value as BackendId); setFlags({}); setEstimate(null); }}><option value="vllm">vLLM</option><option value="llamacpp">llama.cpp</option></select></label>
           <Button onClick={() => { setBackend("llamacpp"); setModel(LFM_MODEL); setModelSource({ kind: "hub", quantization: "Q4_K_M" }); setFlags({}); }}>LFM3-Omni preset</Button>
         </div>
+        {backend === "vllm" && isDecision && (
+          <div className="px-3 pb-3 flex flex-col gap-2">
+            <Note>
+              This is a decision model: it returns probabilities for the options you supply, through
+              /v1/systemone, and generates no text. It needs a vLLM build with NemotronForDecision
+              support. The preset sets BF16 and a {DECISION_PRESET_INPUT_TOKENS.toLocaleString("en-US")}-token
+              read (plus one readout token) for both --max-model-len and --max-num-batched-tokens, which is
+              what fits beside ~17 GB of weights on a 24 GB card. To change the attention layout for every
+              request, set --hf-overrides to {'{"decision_attention_layout": "state_sees_no_questions"}'}.
+            </Note>
+            <span>
+              <Button tone="primary" onClick={() =>
+                  // As text, the way the option fields hold what is typed into them.
+                  setFlags((f) => ({
+                    ...f,
+                    ...Object.fromEntries(Object.entries(decisionPresetFlags()).map(([k, v]) => [k, String(v)])),
+                  }))
+                }>
+                apply decision preset
+              </Button>
+            </span>
+          </div>
+        )}
         {backend === "llamacpp" && <Panel label="llama.cpp options">
           <div className="grid grid-cols-2 gap-3 p-3">
             <label>Model source<select className="w-full" value={modelSource.kind} onChange={e => setModelSource(e.target.value === "local" ? { kind: "local" } : { kind: "hub", quantization: "Q4_K_M" })}><option value="hub">Hugging Face repository</option><option value="local">Local GGUF file</option></select></label>

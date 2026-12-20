@@ -1,4 +1,5 @@
 import type { ModelArchInfo, VramEstimate } from "@/lib/types";
+import { isDecisionArchitecture } from "@/lib/vllm/decision";
 
 /**
  * Estimates the VRAM a deployment will need.
@@ -197,6 +198,12 @@ export function estimateVram(input: EstimateInput): VramEstimate {
   }
   if (arch.quantization) {
     notes.push(`Weights are ${arch.quantization}; sizes are approximate for this format.`);
+  }
+  if (isDecisionArchitecture(arch.architectures)) {
+    notes.push(
+      "Decision model: it reads each input once and generates nothing, so the KV figure is the cost of " +
+        "one maximum-length read. Keep --max-num-batched-tokens equal to --max-model-len.",
+    );
   }
 
   // CUDA context, activation buffers and captured graphs. Roughly constant on
