@@ -64,3 +64,23 @@ describe("parseRegistry", () => {
     expect([...parseRegistry(src)]).toEqual(["BailingMoeV3ForCausalLM", "Qwen3ForCausalLM"]);
   });
 });
+
+describe("preflightIssues for decision models", () => {
+  const decision = { architectures: ["NemotronForDecision"], auto_map: { AutoModel: "x" } };
+
+  it("replaces the --trust-remote-code advice with the decision-specific check", () => {
+    const issues = preflightIssues("nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16", {}, facts({ config: decision }));
+    expect(issues.join(" ")).not.toMatch(/turning on --trust-remote-code/);
+    expect(issues.join(" ")).toMatch(/does not include NemotronForDecision/);
+    expect(issues.join(" ")).toMatch(/Set --max-model-len/);
+  });
+
+  it("passes a correctly configured launch on a vLLM that supports it", () => {
+    const issues = preflightIssues(
+      "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+      { "max-model-len": 16385, "max-num-batched-tokens": 16385 },
+      facts({ config: decision, supportedArchitectures: new Set([...supported, "NemotronForDecision"]) }),
+    );
+    expect(issues).toEqual([]);
+  });
+});

@@ -384,8 +384,20 @@ export function BenchmarkForm() {
             </Note>
           )}
 
+          {selected?.task === "decision" && (
+            <Problem>
+              {selected.name} is a decision model. GuideLLM measures text generation, and this model
+              generates no text: it answers through /v1/systemone with probabilities. Use the decide
+              panel on its deployment page to measure latency.
+            </Problem>
+          )}
+
           <div className="flex gap-1 p-3 hairline-t">
-            <Button tone="primary" onClick={submit} disabled={busy || !selected || needsTokenizer}>
+            <Button
+              tone="primary"
+              onClick={submit}
+              disabled={busy || !selected || needsTokenizer || selected?.task === "decision"}
+            >
               {busy ? "starting" : "run benchmark"}
             </Button>
             <Link href="/benchmarks">

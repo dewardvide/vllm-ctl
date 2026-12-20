@@ -8,6 +8,7 @@ import { fetchConfig } from "@/lib/hf/search";
 import { estimateVram } from "@/lib/vram/estimate";
 import { gatherPreflightFacts, preflightIssues } from "@/lib/vllm/preflight";
 import type { FlagValue } from "@/lib/vllm/argv";
+import { defaultMaxModelLen, taskForArchitectures, type ModelTask } from "@/lib/vllm/decision";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -81,7 +82,10 @@ export async function POST(req: Request) {
       }
     }
 
+    const task: ModelTask = backend === "vllm" ? await detectTask(model) : "generate";
+
     const { runId, port: assigned } = await supervisor().start({
+      task,
       backend,
       modelSource,
       deploymentId: body.deploymentId ?? null,
@@ -94,6 +98,15 @@ export async function POST(req: Request) {
 
     return ok({ runId, port: assigned }, { status: 201 });
   });
+}
+
+/**
+ * Generation or decision, from the model's own config. A config that cannot be
+ * read means a model the app knows nothing special about, so "generate".
+ */
+async function detectTask(model: string): Promise<ModelTask> {
+  const arch = (await readCachedConfig(model).catch(() => null)) ?? (await fetchConfig(model).catch(() => null));
+  return taskForArchitectures(arch?.architectures);
 }
 
 /**
@@ -128,7 +141,7 @@ async function checkVram(model: string, flags: Record<string, FlagValue>) {
   const settings = getSettings();
   const estimate = estimateVram({
     arch,
-    maxModelLen: num("max-model-len", arch.maxPositionEmbeddings ?? 8192),
+    maxModelLen: num("max-model-len", defaultMaxModelLen(arch)),
     gpuMemoryUtilization: num("gpu-memory-utilization", 0.9),
     kvCacheDtype: str("kv-cache-dtype", "auto"),
     dtype: str("dtype", "auto"),

@@ -26,6 +26,11 @@ export interface LaunchSpec {
   flags: Record<string, FlagValue>;
   env?: Record<string, string>;
   /**
+   * What the model does with a request, decided from its config at start.
+   * Not part of argv: it tells the UI which test panel and metrics apply.
+   */
+  task?: import("@/lib/vllm/decision").ModelTask;
+  /**
    * Escape hatch used by restart: replay a previous launch verbatim instead of
    * rebuilding from flags that may have been edited since.
    */
