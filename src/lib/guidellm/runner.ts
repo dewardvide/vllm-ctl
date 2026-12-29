@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { PATHS } from "@/lib/paths";
 import { getDb } from "@/lib/server/db";
 import { hub } from "@/lib/server/broadcast";
+import { cachedProbe } from "@/lib/server/probe-cache";
 import { getSettings, resolveExe } from "@/lib/settings";
 import { LineSplitter } from "@/lib/vllm/log-ring";
 import type { BenchmarkConfig, BenchmarkRun, BenchmarkResultRow } from "@/lib/types";
@@ -37,13 +38,21 @@ class BenchmarkRunner {
     return this.active?.id ?? null;
   }
 
-  async guidellmVersion(): Promise<string | null> {
+  async guidellmVersion(opts: { refresh?: boolean } = {}): Promise<string | null> {
     const cli = this.cli();
     if (!cli) return null;
     try {
-      const { stdout } = await exec(cli, ["--version"], { timeout: 60_000 });
-      const m = /(\d+\.\d+\.\d+)/.exec(stdout);
-      return m ? m[1] : null;
+      return await cachedProbe(
+        "guidellm",
+        cli,
+        async () => {
+          const { stdout } = await exec(cli, ["--version"], { timeout: 60_000 });
+          const m = /(\d+\.\d+\.\d+)/.exec(stdout);
+          if (!m) throw new Error("`guidellm --version` printed no version.");
+          return m[1];
+        },
+        opts,
+      );
     } catch {
       return null;
     }

@@ -126,7 +126,9 @@ try {
   /* ---------------------------------------------------------------- 1. env */
   log("settings — environment detection");
   await page.goto(`${BASE}/settings`, { waitUntil: "networkidle" });
-  await page.waitForTimeout(1500);
+  await page.getByRole("button", { name: "save settings" }).waitFor();
+  // Tool versions arrive after the form does.
+  await page.waitForFunction(() => !document.body.textContent.includes("checking…"), null, { timeout: 130_000 });
   await shot(page, "01-settings");
 
   /* ------------------------------------------------------------- 2. models */

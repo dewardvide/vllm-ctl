@@ -84,6 +84,7 @@ tested alone.
 | `lib/settings.ts` | User settings as JSON (repairable by hand when a bad path stops the app booting), plus environment auto-detection. The read cache is keyed on the file's mtime — see §6. |
 | `lib/server/db.ts` | `better-sqlite3` handle, WAL mode, forward-only migrations keyed on `user_version`. |
 | `lib/server/broadcast.ts` | SSE fan-out hub and the `sseResponse()` helper. |
+| `lib/server/probe-cache.ts` | Remembers what a tool's `--version` printed until its executable changes. |
 | `lib/server/ring-buffer.ts` | Fixed-capacity circular buffer. |
 | `lib/server/api.ts` | Route-handler helpers; errors come back as `{ error }` written for a human. |
 | `lib/telemetry/nvidia.ts` | `nvidia-smi` CSV queries and parsing. |
@@ -637,7 +638,13 @@ Migrations are forward-only. Migration 2 added the backend columns with
 `/api/deployments` + `/api/deployments/[id]` (profile CRUD) ·
 `/api/deployments/{start,stop,restart,history,chat}` ·
 `/api/models/{cache,search,detail,download}` · `/api/vram` · `/api/flags` ·
-`/api/benchmarks` + `/api/benchmarks/[id]{,/cancel}` · `/api/settings`
+`/api/benchmarks` + `/api/benchmarks/[id]{,/cancel}` · `/api/settings` ·
+`/api/settings/environment`
+
+`/api/settings` never starts a subprocess, because the settings page and the
+deployment form wait for it. Tool versions, which can take seconds to obtain,
+come from `/api/settings/environment` and fill in afterwards; `?refresh=1`
+bypasses their cache.
 
 Errors come back as `{ error }`. Streams send a comment ping every 15 s.
 

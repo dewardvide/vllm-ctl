@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "@/lib/client/api";
 import { THERMAL } from "@/lib/thermal";
@@ -24,21 +24,30 @@ interface Settings {
   vramSafetyMargin: number;
 }
 
+/** Known from the filesystem alone, so it arrives with the settings. */
 interface Environment {
-  llama: { executable?: string; version?: string; error: string | null };
-  vllmVersion: string | null;
-  guidellmVersion: string | null;
   guidellmPinned: string;
-  gpuAvailable: boolean;
   hasHfToken: boolean;
   detectedVllmBinDir: string | null;
   detectedGuidellmBinDir: string | null;
   cudaHome: string | null;
 }
 
+/** Reported by the tools themselves, which can take seconds. */
+interface Probes {
+  llama: { executable?: string; version?: string; error: string | null };
+  vllmVersion: string | null;
+  guidellmVersion: string | null;
+  gpuAvailable: boolean;
+}
+
 export function SettingsScreen() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [env, setEnv] = useState<Environment | null>(null);
+  /** Null while the tools are being asked, or when asking them failed. */
+  const [probes, setProbes] = useState<Probes | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const latestProbe = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,9 +64,28 @@ export function SettingsScreen() {
     }
   }, []);
 
+  // Never touches `settings`: the form may have been edited in the meantime.
+  const probe = useCallback(async (refresh = false) => {
+    const id = ++latestProbe.current;
+    setProbes(null);
+    setProbeError(null);
+    try {
+      const r = await api.get<Probes>(
+        `/api/settings/environment${refresh ? "?refresh=1" : ""}`,
+      );
+      // An older run describes the paths as they were before a save.
+      if (id === latestProbe.current) setProbes(r);
+    } catch (e) {
+      if (id === latestProbe.current) setProbeError((e as Error).message);
+    }
+  }, []);
+
   useEffect(() => {
-    void Promise.resolve().then(load);
-  }, [load]);
+    void Promise.resolve().then(() => {
+      void load();
+      void probe();
+    });
+  }, [load, probe]);
 
   const save = async () => {
     if (!settings) return;
@@ -67,6 +95,7 @@ export function SettingsScreen() {
       await api.patch("/api/settings", settings);
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
+      void probe();
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -82,8 +111,10 @@ export function SettingsScreen() {
     return error ? <Problem>{error}</Problem> : <p className="px-3 py-4 plate">loading</p>;
   }
 
+  const probing = !probes && !probeError;
+  const unprobed = probing ? "checking…" : "unknown";
   const guidellmMismatch =
-    env.guidellmVersion != null && env.guidellmVersion !== env.guidellmPinned;
+    probes?.guidellmVersion != null && probes.guidellmVersion !== env.guidellmPinned;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] min-h-full">
@@ -158,7 +189,7 @@ export function SettingsScreen() {
 
         <Panel label="llama.cpp">
           <div className="flex flex-col gap-3 p-3">
-            <p className="plate">{env.llama.error ?? `${env.llama.executable} · ${env.llama.version}`}</p>
+            <p className="plate">{probes ? probes.llama.error ?? `${probes.llama.executable} · ${probes.llama.version}` : unprobed}</p>
             <label>Executable path (blank: discover on PATH)<input className="w-full" value={settings.llamaExecutable ?? ""} onChange={e => set("llamaExecutable", e.target.value || null)} /></label>
             <label>Invocation mode<select className="w-full" value={settings.llamaInvocation} onChange={e => set("llamaInvocation", e.target.value as "server" | "serve")}><option value="server">llama-server</option><option value="serve">llama serve</option></select></label>
             <label>llama.cpp cache directory<input className="w-full" value={settings.llamaCacheDir} onChange={e => set("llamaCacheDir", e.target.value)} /></label>
@@ -254,22 +285,34 @@ export function SettingsScreen() {
       </div>
 
       <aside className="xl:hairline-l min-w-0">
-        <Panel label="detected" ticked>
+        <Panel
+          label="detected"
+          ticked
+          actions={
+            <button
+              className="plate hover:text-signal transition-colors"
+              onClick={() => void probe(true)}
+              disabled={probing}
+            >
+              re-check
+            </button>
+          }
+        >
           <div className="flex flex-col gap-2.5 px-3 py-2.5 hairline-t">
             <Readout
               label="vllm"
-              value={env.vllmVersion ?? "not found"}
+              value={probes ? probes.vllmVersion ?? "not found" : unprobed}
               size="sm"
-              color={env.vllmVersion ? THERMAL.t2 : THERMAL.t4}
+              color={!probes ? undefined : probes.vllmVersion ? THERMAL.t2 : THERMAL.t4}
             />
             <Readout
               label="guidellm"
-              value={env.guidellmVersion ?? "not installed"}
+              value={probes ? probes.guidellmVersion ?? "not installed" : unprobed}
               size="sm"
               color={
-                !env.guidellmVersion
-                  ? THERMAL.t3
-                  : guidellmMismatch
+                !probes
+                  ? undefined
+                  : !probes.guidellmVersion || guidellmMismatch
                     ? THERMAL.t3
                     : THERMAL.t2
               }
@@ -282,9 +325,15 @@ export function SettingsScreen() {
             />
             <Readout
               label="gpu"
-              value={env.gpuAvailable ? "nvidia-smi available" : "not available"}
+              value={
+                !probes
+                  ? unprobed
+                  : probes.gpuAvailable
+                    ? "nvidia-smi available"
+                    : "not available"
+              }
               size="sm"
-              color={env.gpuAvailable ? THERMAL.t2 : THERMAL.t4}
+              color={!probes ? undefined : probes.gpuAvailable ? THERMAL.t2 : THERMAL.t4}
             />
             <Readout
               label="hugging face token"
@@ -293,7 +342,9 @@ export function SettingsScreen() {
             />
           </div>
 
-          {!env.vllmVersion && (
+          {probeError && <Problem>Could not check the installed tools: {probeError}</Problem>}
+
+          {probes && !probes.vllmVersion && (
             <Problem>
               No vLLM executable was found, so deployments cannot start and the option
               schema cannot be read. Point the python environment above at a virtualenv
@@ -310,7 +361,7 @@ export function SettingsScreen() {
             </Problem>
           )}
 
-          {!env.guidellmVersion && (
+          {probes && !probes.guidellmVersion && (
             <Note>
               GuideLLM is not installed, so benchmarks cannot run. Install it in its own
               environment so it cannot disturb your vLLM one:
@@ -324,7 +375,7 @@ export function SettingsScreen() {
           {guidellmMismatch && (
             <Note>
               This app builds commands for GuideLLM {env.guidellmPinned}, and{" "}
-              {env.guidellmVersion} is installed. Benchmarks will probably still work,
+              {probes?.guidellmVersion} is installed. Benchmarks will probably still work,
               but check the run log if a command is rejected.
             </Note>
           )}
