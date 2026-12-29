@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { PATHS } from "@/lib/paths";
+import { cachedProbe } from "@/lib/server/probe-cache";
 import { getSettings, resolveExe } from "@/lib/settings";
 import type { FlagSchema } from "@/lib/types";
 
@@ -25,14 +26,25 @@ const exec = promisify(execFile);
 
 let memo: FlagSchema | null = null;
 
-export async function getVllmVersion(): Promise<string | null> {
+export async function getVllmVersion(
+  opts: { refresh?: boolean } = {},
+): Promise<string | null> {
   const vllm = resolveExe(getSettings().vllmBinDir, "vllm");
   if (!vllm) return null;
   try {
-    const { stdout } = await exec(vllm, ["--version"], { timeout: 120_000 });
-    // Output is a bare version string, sometimes preceded by log noise.
-    const m = /(\d+\.\d+\.\d+(?:[.\w-]*)?)/.exec(stdout.trim());
-    return m ? m[1] : stdout.trim() || null;
+    return await cachedProbe(
+      "vllm",
+      vllm,
+      async () => {
+        const { stdout } = await exec(vllm, ["--version"], { timeout: 120_000 });
+        // Output is a bare version string, sometimes preceded by log noise.
+        const m = /(\d+\.\d+\.\d+(?:[.\w-]*)?)/.exec(stdout.trim());
+        const version = m ? m[1] : stdout.trim();
+        if (!version) throw new Error("`vllm --version` printed nothing.");
+        return version;
+      },
+      opts,
+    );
   } catch {
     return null;
   }
@@ -53,7 +65,7 @@ export async function loadFlagSchema(opts: { refresh?: boolean } = {}): Promise<
     );
   }
 
-  const version = (await getVllmVersion()) ?? "unknown";
+  const version = (await getVllmVersion(opts)) ?? "unknown";
   const file = cachePath(version);
 
   if (!opts.refresh) {

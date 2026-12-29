@@ -1,4 +1,4 @@
-import { probeLlama } from "@/lib/backends/runtime";
+import { resolveLlama } from "@/lib/backends/runtime";
 import { guard, ok, readJson } from "@/lib/server/api";
 import {
   detectCudaHome,
@@ -10,32 +10,27 @@ import {
   saveSettings,
   type Settings,
 } from "@/lib/settings";
-import { invalidateFlagSchema, getVllmVersion } from "@/lib/vllm/flag-schema";
-import { benchmarks } from "@/lib/guidellm/runner";
-import { nvidiaSmiAvailable } from "@/lib/telemetry/nvidia";
+import { invalidateFlagSchema } from "@/lib/vllm/flag-schema";
 import { PINNED_GUIDELLM } from "@/lib/guidellm/argv";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/**
+ * The settings and whatever the filesystem alone can say about them.
+ *
+ * Nothing here may start a subprocess: the settings page and the deployment
+ * form both wait for this response. Tool versions live in `./environment`.
+ */
 export async function GET() {
   return guard(async () => {
     const settings = getSettings();
-    const [vllmVersion, guidellmVersion, gpu, llama] = await Promise.all([
-      getVllmVersion(),
-      benchmarks().guidellmVersion(),
-      nvidiaSmiAvailable(),
-      probeLlama().then((info) => ({ executable: info.executable, mode: info.mode, version: info.version, error: null })).catch((e: Error) => ({ error: e.message })),
-    ]);
 
     return ok({
       settings: { ...settings, hfToken: settings.hfToken ? "••••••••" : null },
       environment: {
-        llama,
-        vllmVersion,
-        guidellmVersion,
+        llama: findLlama(),
         guidellmPinned: PINNED_GUIDELLM,
-        gpuAvailable: gpu,
         hasHfToken: effectiveHfToken(settings) !== null,
         detectedVllmBinDir: detectVllmBinDir(),
         detectedGuidellmBinDir: detectGuidellmBinDir(),
@@ -43,6 +38,15 @@ export async function GET() {
       },
     });
   });
+}
+
+/** Where llama.cpp is, or nothing when it is not installed. */
+function findLlama() {
+  try {
+    return resolveLlama();
+  } catch {
+    return {};
+  }
 }
 
 export async function PATCH(req: Request) {
